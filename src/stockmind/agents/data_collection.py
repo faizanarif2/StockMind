@@ -33,6 +33,9 @@ demand from the live sources:
                            of Express Tribune headlines from the first run).
                            One row per item, newest first; see data/news.py.
 
+    PSX (psxdata)          market_index: daily KSE-100 history, shared by every
+                           company, for the Risk Agent (Agent 6)
+
 Use income_statement + balance_sheet together for ratios such as ROE:
 both are consolidated. PSX `financials` can be standalone figures.
 
@@ -140,6 +143,9 @@ class CompanyData:
     # news.NEWS_COLUMNS. Has a default so code that builds CompanyData
     # without news (e.g. other agents' tests) keeps working.
     news: pd.DataFrame = field(default_factory=news.empty_news)
+    # Daily history of config.MARKET_INDEX (same columns as prices) for
+    # Agent 6; empty if unavailable.
+    market_index: pd.DataFrame = field(default_factory=pd.DataFrame)
     fetched_at: dict[str, datetime] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
@@ -152,6 +158,11 @@ def _fetch_prices(symbol: str) -> dict:
     """Download price history and split it into clean rows and problem rows."""
     clean, issues = clean_historical_data(fetch_historical_prices(symbol))
     return {"prices": clean, "price_issues": issues}
+
+
+def _fetch_market_index(symbol: str) -> pd.DataFrame:
+    """Daily history of a PSX index: the same endpoint as a share's prices."""
+    return _fetch_prices(symbol)["prices"]
 
 
 # Each source: name -> (fetch function, value to use if it is unavailable).
@@ -221,9 +232,9 @@ class DataCollectionAgent:
         """
         ticker = resolve_ticker(ticker, self.universe)
 
-        # The company's own sources, its sector peers and its news are
-        # fetched together.
-        with ThreadPoolExecutor(max_workers=len(SOURCES) + 2) as pool:
+        # The company's own sources, its sector peers, its news and the
+        # market index are fetched together.
+        with ThreadPoolExecutor(max_workers=len(SOURCES) + 3) as pool:
             futures = {
                 name: pool.submit(self.load_source, ticker, name, force_refresh)
                 for name in SOURCES
@@ -231,9 +242,13 @@ class DataCollectionAgent:
             peers_future = pool.submit(self._collect_peers, ticker, force_refresh)
             news_future = pool.submit(self._collect_news, ticker,
                                       futures["company_page"], force_refresh)
+            index_future = pool.submit(
+                self.load_source, config.MARKET_INDEX, "market_index", force_refresh,
+                lambda symbol: _fetch_market_index(symbol), pd.DataFrame())
             results = {name: future.result() for name, future in futures.items()}
             peers, peer_warnings = peers_future.result()
             company_news, news_warnings, news_fetched_at = news_future.result()
+            index = index_future.result()
 
         # A reporting quarter we have not seen before has appeared on PSX:
         # fetch the statements now rather than at their weekly refresh.
@@ -244,10 +259,14 @@ class DataCollectionAgent:
 
         warnings = [r["warning"] for r in results.values() if r["warning"]]
         warnings += peer_warnings + news_warnings
+        if index["warning"]:
+            warnings.append(index["warning"])
         fetched_at = {
             name: r["fetched_at"] for name, r in results.items() if r["fetched_at"]
         }
         fetched_at.update(news_fetched_at)
+        if index["fetched_at"]:
+            fetched_at["market_index"] = index["fetched_at"]
 
         if results["prices"]["value"] is None:
             raise DataUnavailableError(
@@ -280,6 +299,7 @@ class DataCollectionAgent:
             dividend_history=results["dividend_history"]["value"],
             peers=peers,
             news=company_news,
+            market_index=index["value"],
             fetched_at=fetched_at,
             warnings=warnings,
         )

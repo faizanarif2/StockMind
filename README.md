@@ -77,6 +77,7 @@ Limitations: past performance does not predict future performance, so this is a 
 | `dividend_history` | Cash dividend per share with ex, record and pay dates | ~5-7 years | stockanalysis.com |
 | `peers` | Sector name, the largest other companies in the same PSX sector, their market cap / price / P/E / dividend yield, and their income statements and balance sheets | 5 years | PSX listing + stockanalysis.com |
 | `news` | For the Sentiment Agent: the company's official announcements and business-news headlines about the company, its sector or the market, tagged for relevance (see below) | 5 years of announcements; a year of press headlines from the first run, then everything kept | PSX announcements + Business Recorder, Dawn, Express Tribune, ProPakistani + Express Tribune archive |
+| `market_index` | Daily KSE-100 history, shared by every company, for the Risk Agent | ~10 years | PSX (via `psxdata`) |
 
 Amounts are in PKR thousands, per-share values in PKR. For ratios such as ROE, use `income_statement` and `balance_sheet` together: both are consolidated, so they are consistent with each other.
 
@@ -90,7 +91,7 @@ Amounts are in PKR thousands, per-share values in PKR. For ratios such as ROE, u
 | Business-news RSS feeds (`NEWS_FEEDS`): Business Recorder, Dawn, Express Tribune, ProPakistani | What the press reports. One download serves every company. | Feeds show only their latest ~30 headlines, so headlines are kept from the first run onwards | every 2 hours |
 | Press archive (`NEWS_PRESS_ARCHIVE`): Express Tribune's sitemap | Every story the paper published in the last year (`NEWS_PRESS_HISTORY_DAYS`), so sector and market news exist from the first run instead of building up from the feeds. About 2.5 MB compressed | 1 year, loaded on the first run | newest page twice a day, the whole year monthly |
 
-Every source allows automated access in its robots.txt and needs no API key. Sources tested and rejected: Google News search feeds (robots.txt forbids automated access), Business Recorder's search (also forbidden), ProPakistani's older feed pages (one week is ~20 pages, so a year would take ~1,000 requests), the GDELT news API (12-17 s per request, rate-limited, almost no PSX coverage), and the text inside announcement PDFs (mostly scanned images with no text, up to 90 s to download).
+None of the sources needs an API key. The news sites' robots.txt files allow automated access to these pages (dps.psx.com.pk has no robots.txt); Business Recorder's forbids using its content to train AI, so its headlines must not become training data (Agent 7). Sources tested and rejected: Google News search feeds (robots.txt forbids automated access), Business Recorder's search (also forbidden), ProPakistani's older feed pages (one week is ~20 pages, so a year would take ~1,000 requests), the GDELT news API (12-17 s per request, rate-limited, almost no PSX coverage), and the text inside announcement PDFs (mostly scanned images with no text, up to 90 s to download).
 
 Columns (`news.NEWS_COLUMNS`):
 
@@ -112,7 +113,7 @@ Columns (`news.NEWS_COLUMNS`):
 
 **The press archive.** A sitemap lists each story's web address and the day it was last modified, not its headline or publication time. Agent 1 therefore:
 - reads the headline from the address: `.../story/2585222/cement-sales-grow-97-to-258m-tonnes` gives "Cement sales grow 97 to 258m tonnes" (lower case, and "9.7" becomes "97");
-- estimates the publication day: an old story edited today would otherwise look like today's news (2.7% of stories). Story numbers follow publication order, so a story was published no later than any later story was last modified. Checked against the RSS feeds' exact times, the estimate is the correct day or the next, never earlier. The time is set to the end of that day, so a backtest never sees a story before it could have been read;
+- estimates the publication day: an old story edited today would otherwise look like today's news (2.7% of stories). Story numbers follow publication order, so a story was published no later than any later story was last modified. Checked on 31 recent stories against the RSS feeds' exact times (2026-11-30), the estimate was the correct day (5) or the next (26), never earlier; it has not been checked for older stories. The time is set to the end of that day, so that a backtest does not see a story too early;
 - applies two extra matching rules, because the archive covers every section of the paper in lower case. The ticker matches in any case ("Ogdc plans partnerships in Libya") unless it is an ordinary word (`NEWS_WORD_TICKERS`: LUCK, ...). A sector keyword needs a business term with it (`NEWS_BUSINESS_TERMS`), so "Bethell looks to cement place" (cricket) is not cement news;
 - keeps a story found both in a feed and in the archive once, as the feed version with its real headline and time.
 
@@ -239,8 +240,6 @@ result.peer_ratios   # the same ratios for each peer
 result.warnings      # e.g. peers left out, ratios that could not be calculated
 ```
 
-Technical, sentiment, risk, and decision-making agents will be developed in later stages.
-
 ### Agent 2 - Technical Analysis Agent (implemented)
 
 `src/stockmind/agents/technical_analysis.py` reads what the share price is doing (trend, momentum, overbought/oversold) and returns a signal for the Decision Agent. Its result has the same shape and the same signal and confidence rules as Agent 3's, so the two can be combined directly:
@@ -311,9 +310,18 @@ StockMind/
 │       ├── agents/
 │       │   ├── data_collection.py # Agent 1
 │       │   ├── fundamental_analysis.py # Agent 3
-│       │   └── decision_making.py # Agent 5
+│       │   ├── stock_selection.py # Stage 0
+│       │   ├── technical_analysis.py # Agent 2
+│       │   ├── sentiment_analysis.py # Agent 4
+│       │   ├── decision_making.py # Agent 5
+│       │   └── risk_management.py # Agent 6
 │       ├── analysis/
-│       │   └── ratios.py          # P/E, ROE, growth, margins from statements
+│       │   ├── indicators.py      # RSI, MACD, moving averages, Bollinger Bands
+│       │   ├── price_adjustments.py # bonus-share adjustment
+│       │   ├── ratios.py          # P/E, ROE, growth, margins from statements
+│       │   ├── risk.py            # ATR, volatility, drawdown, VaR, beta
+│       │   ├── scoring.py         # shared signal and confidence rules
+│       │   └── sentiment.py       # FinBERT
 │       └── data/
 │           ├── tickers.py         # ticker validation (e.g. HUBCXD -> HUBC)
 │           ├── fetcher.py         # price history (psxdata)
@@ -326,6 +334,7 @@ StockMind/
 │   ├── collect_data.py            # run Agent 1 and print a summary
 │   ├── analyse_fundamentals.py    # run Agents 1 + 3 and print the signal
 │   ├── decide.py                  # run Agents 1-5 and print the final decision
+│   ├── assess_risk.py             # run Agents 1-6: decision, stop-loss, position
 │   └── kmi30_weights.py           # current KMI-30 ranking
 ├── tests/
 ├── .gitignore
@@ -381,6 +390,7 @@ python scripts/collect_data.py --force  # ignore the cache, fetch live
 python scripts/analyse_fundamentals.py       # fundamental signal, all companies
 python scripts/analyse_fundamentals.py MEBL  # one company
 python scripts/decide.py                     # final decision (Agent 5)
+python scripts/assess_risk.py                # decision with risk limits (Agent 6)
 python -m pytest
 ```
 
@@ -523,6 +533,83 @@ DecisionMakingAgent().combine(technical_result, fundamental_result, sentiment_re
 
 **For Agent 7 (Learning).** The base weights are the part to learn. Agent 7 can pass its own without changing Agent 5: `DecisionMakingAgent(weights={"technical": ..., "fundamental": ..., "sentiment": ...})`. `decision.weights` records which weights were used.
 
+## Agent 6 - Risk Management Agent (implemented)
+
+`src/stockmind/agents/risk_management.py` checks Agent 5's decision from a risk perspective before it is shown: how risky is the share, where should a holder get out (stop-loss), and how much of the capital may go into it (position size)?
+
+```text
+FFC: BUY (40% confidence) -> REDUCED, LOW risk
+  FFC: BUY with 40% confidence. Risk is LOW (15/100). Suggested reduced position: at most 10.3% of the capital (90 shares, PKR 51,650), with a stop-loss at PKR 537.70 (6.3% below the price); about 0.65% of the capital is lost if it is reached.
+  - Average True Range: 2.1% (typical daily move, in % of the price): low for a PSX share.
+  - ...
+  - Market (KSE100): calm; recent volatility 16.8%, 6.1% below its one-year high.
+  - Position size: losing at most 1% of the capital at a stop 6.3% away allows 15.9% of the capital.
+  - x 0.66 because the decision's confidence is 40%: 10.4%.
+```
+
+**It never changes Agent 5's signal or confidence.** It adds limits and warnings, and may advise against acting on a BUY. It only calculates from Agent 1's prices and KSE-100 history (about 0.1 s per company).
+
+| Agent 5 says | Verdict | Meaning |
+|---|---|---|
+| BUY | `approved` | full position, with a stop-loss |
+| BUY | `reduced` | smaller position (risk, market, confidence or a cap) |
+| BUY | `not advised` | confidence below 20%, risk unknown, prices older than 7 days, or the capital does not buy one share |
+| HOLD | `no new position` | a stop-loss is given for an existing holding |
+| SELL | `exit` / `review` | get out / confidence below 20%, so review first |
+
+**Stop-loss** = price - 3 x ATR (14-day Average True Range, Wilder, as in the proposal). The higher of today's ATR and the year's median ATR is used, so a calm spell does not put the stop inside the share's ordinary swings. The factor 3 was chosen from data (30 KMI-30 companies, 5 years, 7,276 starting points, next 20 trading days):
+
+| Stop distance | Reached | Reached, but back at or above the entry after 20 days |
+|---|---|---|
+| 2 x ATR | 40% | 7% |
+| **3 x ATR** | **22%** | **2%** |
+| 4 x ATR | 11% | 1% |
+
+**Risk score (0-100)** = weighted average of ATR 0.25, volatility 0.25, maximum drawdown 0.20, value at risk (95%, 1 day) 0.15 and beta against the KSE-100 0.15. Each is scaled between about the 10th and 90th percentile of 308 one-year periods of KMI-30 companies. Below 33 is LOW, from 67 HIGH. LOW means low *for a PSX share*, not safe.
+
+**Market state** from the KSE-100: `nervous` when its 20-day volatility reaches 21% or it is 10% below its one-year high, `stressed` at 27% or 15%, otherwise `calm`. This is where market-wide falls count, since Agent 4 treats market news as context only.
+
+**Position size** (% of the capital):
+
+1. 1% risk per trade / stop distance. A volatile share has a wider stop, so it gets a smaller position.
+2. x 0.75 if the risk is HIGH.
+3. x 0.75 in a nervous market (or when the market state is unknown), x 0.5 in a stressed one.
+4. x confidence / 60%, at most 1.
+5. Capped at 20% of the capital and, when the capital in PKR is given, at 5% of an average day's trading, so it can be sold again.
+
+The percentages in these rules are cautious policy choices, not measurements. They are in `config.RISK_*`, and the first and the 20% cap can be set per user: `RiskManagementAgent(risk_per_trade=0.5, max_position=10)`.
+
+**Data handling.** Prices are adjusted for bonus issues. PSX limits daily moves to about 10%, so a one-day move above 15% is treated as a share split the adjustment does not know (e.g. LUCK -80%, MARI -88%), and earlier prices are not used. Measures use finished sessions only; today's unfinished price is the entry price. With fewer than 120 usable days the risk is UNKNOWN and no position is advised.
+
+```powershell
+python scripts/assess_risk.py                   # the Stage 0 selection
+python scripts/assess_risk.py OGDC              # one company
+python scripts/assess_risk.py --capital 500000  # number of shares, too
+```
+
+```python
+from stockmind.agents.data_collection import DataCollectionAgent
+from stockmind.agents.decision_making import DecisionMakingAgent
+from stockmind.agents.risk_management import RiskManagementAgent
+
+data = DataCollectionAgent().collect("OGDC")
+decision = DecisionMakingAgent().decide(data)
+result = RiskManagementAgent().assess(decision, data, capital=500_000)
+result.signal, result.confidence       # Agent 5's, unchanged
+result.verdict                         # see the table above
+result.risk_level, result.risk_score   # "LOW" / "MEDIUM" / "HIGH" / "UNKNOWN", 0-100
+result.stop_loss, result.position_pct  # PKR, % of the capital
+result.max_loss_pct                    # % of the capital lost at the stop
+result.shares, result.position_value   # when the capital is given
+result.market                          # KSE-100 state, volatility, drawdown
+result.measures, result.sizing         # tables behind the result
+result.summary, result.explanation, result.risk_warnings
+```
+
+`assess(..., as_of=date)` uses only prices up to that date, for Agent 7's backtests.
+
+**Limitations.** A stop-loss limits a loss but does not guarantee it: if the price opens lower or is locked at the daily limit, the sale happens at a lower price. A large dividend lowers the price on its ex-date and can reach the stop without a real loss. Each company is assessed alone: the total of several positions, and how similar they are (e.g. two refineries), is not checked. The study used today's KMI-30 members, so companies that failed or left the index are missing from it, and it tested how often stops are reached, not whether they improve returns (Agent 7's backtest will).
+
 ## Data Quality Principles
 
 Price history is validated for issues such as:
@@ -540,8 +627,8 @@ Unusual values will not automatically be treated as errors because genuine marke
 - Done: Agent 1 (prices, profile, financial statements, ratios, dividends) with on-demand fetching, caching, and automated tests.
 - Done: Agent 3 (fundamental ratios, sector comparison, Buy/Hold/Sell signal with confidence and explanation) with automated tests.
 - Done: Agent 2 (technical indicators), Agent 4 (news sentiment with FinBERT) and Agent 5 (final decision combining Agents 2-4), each with automated tests.
-- Next: the basic web application.
-- Later: Risk and Learning (Agent 7) agents.
+- Done: Agent 6 (stop-loss, position size, risk warnings) with automated tests.
+- Next: the basic web application and the Learning Agent (Agent 7).
 
 ## Known Data Limitations
 

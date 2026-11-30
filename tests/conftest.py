@@ -13,6 +13,7 @@ import pytest
 from psxdata.exceptions import PSXConnectionError
 
 from stockmind import config
+from stockmind.agents import data_collection
 from stockmind.analysis import sentiment
 from stockmind.data import market_clock, news
 
@@ -39,6 +40,14 @@ def offline_news(monkeypatch):
     for name in ("fetch_announcements", "fetch_announcement_history", "fetch_feeds",
                  "fetch_press_archive", "fetch_press_latest"):
         monkeypatch.setattr(news, name, offline)
+
+
+@pytest.fixture(autouse=True)
+def offline_market_index(monkeypatch):
+    """The market index is unavailable unless a test provides a fake."""
+    def offline(*args):
+        raise PSXConnectionError("tests run offline")
+    monkeypatch.setattr(data_collection, "_fetch_market_index", offline)
 
 
 @pytest.fixture(autouse=True)

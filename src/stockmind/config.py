@@ -160,7 +160,11 @@ SESSION_REFRESH = timedelta(minutes=15)
 
 # Sources whose data changes during a trading session. They are refreshed
 # by the market clock; CACHE_MAX_AGE is only an upper limit for them.
-MARKET_AWARE_SOURCES = ("prices", "company_page", "market_listing")
+MARKET_AWARE_SOURCES = ("prices", "company_page", "market_listing", "market_index")
+
+# The index that stands for the market as a whole (Agent 6). PSX's price
+# endpoint serves its history like a share's.
+MARKET_INDEX = "KSE100"
 
 # PSX's live market state (homepage "State" of this board) is re-read at
 # most this often. State words that mean "not trading"; any other word is
@@ -475,6 +479,7 @@ CACHE_MAX_AGE: dict[str, timedelta] = {
     "income_statement": timedelta(days=7),
     "balance_sheet": timedelta(days=7),
     "market_listing": timedelta(days=1),
+    "market_index": timedelta(days=1),
 }
 
 
@@ -546,3 +551,76 @@ DECISION_SIGNAL_THRESHOLD = 0.2
 # (HOLD for a BUY or SELL decision, BUY or SELL for a HOLD decision) counts
 # this share of its confidence as support. BUY against SELL counts against.
 DECISION_PARTIAL_SUPPORT = 0.5
+
+
+# ---------------------------------------------------------------------------
+# Risk Management Agent (Agent 6)
+# ---------------------------------------------------------------------------
+# Figures marked [study] were measured on 2026-11-30 on the 30 companies in
+# the KMI-30 over the previous 5 years. Those are today's index members, so
+# companies that failed or left the index are not in it.
+
+# One year of trading days: the period the risk measures describe, and the
+# fewest days they may be calculated from.
+RISK_LOOKBACK_DAYS = 250
+RISK_MIN_DAYS = 120
+RISK_LIQUIDITY_DAYS = 60
+
+# Average True Range (Wilder), as named in the proposal.
+RISK_ATR_WINDOW = 14
+
+# Stop-loss distance = this many ATRs. The higher of today's ATR and the
+# year's median ATR (both in % of the price) is used, so a calm spell does
+# not put the stop inside the share's ordinary swings. Over the next 20
+# trading days [study]: 2 ATRs were reached in 40% of cases, 3 in 22% and 4
+# in 11%. Cases where the stop was reached although the price was back at or
+# above the entry after 20 days: 7%, 2% and 1%.
+RISK_STOP_ATR = 3.0
+
+# PSX limits daily moves to about 10%: in the last year no KMI-30 company
+# moved more than 10.02% [study]. A larger one-day move than this is
+# therefore a split or similar event the price adjustment does not know, and
+# prices before it are not used.
+RISK_MAX_DAILY_MOVE = 0.15
+
+# Prices older than this cannot support a new position.
+RISK_MAX_DATA_AGE = timedelta(days=7)
+
+# Risk score: measure -> (weight, value scoring 0, value scoring 100), linear
+# in between. The two values are about the 10th and 90th percentile of 308
+# one-year periods [study], so "low" means low for a PSX share, not safe.
+RISK_MEASURES: dict[str, tuple[float, float, float]] = {
+    "atr_pct":      (0.25, 2.4, 4.5),    # % of price
+    "volatility":   (0.25, 27.0, 52.0),  # %, annualised
+    "max_drawdown": (0.20, 19.0, 49.0),  # %, worst fall from a peak
+    "var_95":       (0.15, 2.2, 4.8),    # %, one day
+    "beta":         (0.15, 0.85, 1.90),  # against MARKET_INDEX
+}
+RISK_MIN_COVERAGE = 0.5        # share of the weight needed for a risk level
+RISK_LEVEL_MEDIUM = 33.0       # risk score from which the level is MEDIUM
+RISK_LEVEL_HIGH = 67.0         # ... and HIGH
+
+# Market state from MARKET_INDEX: (20-day annualised volatility %, fall from
+# the one-year high %). Reaching either makes the market nervous / stressed.
+# About the 75th and 90th percentile of volatility over 5 years [study].
+RISK_MARKET_VOL_DAYS = 20
+RISK_MARKET_NERVOUS = (21.0, 10.0)
+RISK_MARKET_STRESSED = (27.0, 15.0)
+
+# Position sizing. These are cautious policy choices, not measurements.
+# Size = risk per trade / stop distance, then multiplied by the factors
+# below and capped. The first two can be set per user:
+# RiskManagementAgent(risk_per_trade=..., max_position=...).
+RISK_PER_TRADE = 1.0           # % of the capital lost if the stop is reached
+RISK_MAX_POSITION = 20.0       # % of the capital in one company
+RISK_LEVEL_FACTORS: dict[str, float] = {"LOW": 1.0, "MEDIUM": 1.0, "HIGH": 0.75}
+RISK_MARKET_FACTORS: dict[str, float] = {
+    "calm": 1.0, "nervous": 0.75, "stressed": 0.5, "unknown": 0.75,
+}
+# Decisions below this confidence are too uncertain to act on. From there the
+# size grows with the confidence and is full at RISK_FULL_CONFIDENCE.
+RISK_MIN_CONFIDENCE = 20.0
+RISK_FULL_CONFIDENCE = 60.0
+# A position may be at most this share of an average day's trading, so it
+# can be sold again (only checked when the capital in PKR is given).
+RISK_MAX_SHARE_OF_VOLUME = 0.05

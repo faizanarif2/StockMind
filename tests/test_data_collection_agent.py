@@ -75,6 +75,11 @@ ARCHIVE_ITEMS = news_rows(
     ("archive-3", "2026-03-01 23:59:59", "article", "Bethell looks to cement place"),
 ).assign(url=[TRIBUNE.format(5, "ogdc-wins-block"), TRIBUNE.format(2, "ogdc-plans"),
               TRIBUNE.format(1, "bethell")], source="Express Tribune")
+INDEX = pd.DataFrame({
+    "date": pd.to_datetime(["2026-11-19", "2026-11-20"]),
+    "open": [100.0, 101.0], "high": [102.0, 103.0], "low": [99.0, 100.0],
+    "close": [101.0, 102.0], "volume": [1000, 1000],
+})
 NEWS_FAKES = {
     "announcements": ("fetch_announcements", LATEST_ANNOUNCEMENTS),
     "announcement_history": ("fetch_announcement_history", ANNOUNCEMENT_HISTORY),
@@ -120,6 +125,14 @@ def calls(monkeypatch):
             calls[source] += 1
             return value
         monkeypatch.setattr(news, function, fetch)
+
+    calls["market_index"] = 0
+
+    def fetch_index(symbol):
+        assert symbol == config.MARKET_INDEX
+        calls["market_index"] += 1
+        return INDEX
+    monkeypatch.setattr(data_collection, "_fetch_market_index", fetch_index)
     return calls
 
 
@@ -147,7 +160,9 @@ def test_collect_returns_every_dataset(calls, agent):
     assert data.dividend_history["cash_per_share"].item() == 6.0
     # 60% of a Rs 10 face value
     assert data.payouts["cash_dividend_per_share"].item() == 6.0
-    assert set(data.fetched_at) == set(data_collection.SOURCES) | set(NEWS_FAKES)
+    assert set(data.fetched_at) == (set(data_collection.SOURCES) | set(NEWS_FAKES)
+                                    | {"market_index"})
+    assert data.market_index["close"].tolist() == [101.0, 102.0]
     assert data.warnings == []
 
 
@@ -454,3 +469,37 @@ def test_stored_headlines_follow_todays_matching_rules(calls, agent, monkeypatch
 
     assert "rss-2" not in set(data.news["article_id"])
     assert "rss-1" in set(data.news["article_id"])
+
+
+# ---------------------------------------------------------------------------
+# Market index for the Risk Agent
+# ---------------------------------------------------------------------------
+
+def test_market_index_is_shared_by_every_company(calls, agent):
+    agent.collect("OGDC")
+    agent.collect("MEBL")
+    assert calls["market_index"] == 1
+
+
+def test_market_index_outage_does_not_stop_collection(calls, agent, monkeypatch):
+    def offline(symbol):
+        raise PSXConnectionError("PSX unreachable")
+    monkeypatch.setattr(data_collection, "_fetch_market_index", offline)
+
+    data = agent.collect("OGDC")
+
+    assert data.market_index.empty
+    assert len(data.prices) == 2
+    assert any("KSE100:market_index unavailable" in w for w in data.warnings)
+
+
+def test_market_index_falls_back_to_the_history_store(calls, agent, monkeypatch, tmp_path):
+    agent.collect("OGDC")      # stores the index history
+
+    def offline(symbol):
+        raise PSXConnectionError("PSX unreachable")
+    monkeypatch.setattr(data_collection, "_fetch_market_index", offline)
+    emptied = DataCollectionAgent(cache=ResponseCache(tmp_path / "new-cache"))
+    data = emptied.collect("OGDC")
+
+    assert data.market_index["close"].tolist() == [101.0, 102.0]

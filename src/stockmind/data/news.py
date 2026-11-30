@@ -1,8 +1,9 @@
 """News for the Sentiment Agent (Agent 4): company announcements and media
 headlines.
 
-Sources. Each one allows automated access in its robots.txt, needs no API
-key, and is a recognised source of Pakistani business news:
+Sources. None needs an API key. The news sites allow automated access to
+these pages in their robots.txt (dps.psx.com.pk has none); Business Recorder
+forbids using its content to train AI, so do not train on its headlines:
 
     PSX company announcements   Official disclosures the company files with
       dps.psx.com.pk            the exchange: results, dividends, gas
@@ -465,8 +466,9 @@ def estimate_publication_days(items: pd.DataFrame) -> pd.DataFrame:
     today looks like today's news (2.7% of Express Tribune's stories). Story
     ids are numbered in publication order, so a story was published no later
     than any story with a higher id was last modified. The earliest of
-    those days is used; checked against the RSS feeds' exact times, it is
-    the correct day or the next one, never earlier.
+    those days is used. Checked on 31 recent stories against the RSS feeds'
+    exact times (2026-11-30), it was the correct day (5) or the next one
+    (26), never earlier; older stories have not been checked.
 
     The time is set to the end of that day: a backtest on that day then
     cannot see a story that may have been published after the market

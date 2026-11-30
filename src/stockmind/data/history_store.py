@@ -105,6 +105,7 @@ DATASETS: dict[str, DatasetSpec] = {
 # value is a dict and the dataset is under that key.
 SOURCE_DATASETS: dict[str, tuple[tuple[str, str | None], ...]] = {
     "prices": (("prices", "prices"),),
+    "market_index": (("prices", None),),
     "company_page": (("financials", "financials"), ("ratios", "ratios")),
     "payouts": (("payouts", None),),
     "dividend_history": (("dividend_history", None),),
@@ -529,4 +530,4 @@ class HistoryStore:
             return {"prices": prices, "price_issues": prices.iloc[0:0]}
         if source == "company_page":
             return {"profile": {}, **frames}
-        return frames[source]
+        return frames[SOURCE_DATASETS[source][0][0]]
